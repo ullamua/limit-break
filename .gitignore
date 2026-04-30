@@ -1,0 +1,33 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+*.egg
+build/
+dist/
+.eggs/
+
+# Local env / data
+.env
+.venv/
+venv/
+.envrc
+*.db
+*.db-wal
+*.db-shm
+limitbreak.db
+data/
+
+# Editor
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Test artifacts
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/

@@ -1,0 +1,38 @@
+# Fly.io deployment config — `fly launch --copy-config` then `fly deploy`.
+# https://fly.io/docs/reference/configuration/
+app = "limit-break"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = "10s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  LIMITBREAK_HOST = "0.0.0.0"
+  LIMITBREAK_PORT = "8080"
+  LIMITBREAK_DB_PATH = "/data/limitbreak.db"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/health"
+
+[[mounts]]
+  source = "limitbreak_data"
+  destination = "/data"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 256

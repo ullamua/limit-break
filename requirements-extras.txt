@@ -1,0 +1,13 @@
+# Optional extras for richer features. Install whichever you want.
+
+# Faster HTML parser used by /v1/extract for CSS selectors.
+selectolax>=0.3.21
+
+# XPath support inside /v1/extract.
+lxml>=5.2
+
+# Stealth headless browser fallback (preferred over playwright).
+patchright>=1.46
+
+# Vanilla Playwright (alternative to patchright).
+# playwright>=1.45

@@ -1,0 +1,27 @@
+[Unit]
+Description=limit-break — self-hosted scraping & API gateway
+Documentation=https://github.com/limit-break/limit-break
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=limitbreak
+Group=limitbreak
+WorkingDirectory=/opt/limit-break
+EnvironmentFile=-/etc/limitbreak.env
+ExecStart=/opt/limit-break/.venv/bin/python -m limitbreak
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+# Security hardening — comment out anything that breaks for you.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/limitbreak
+Environment=LIMITBREAK_DB_PATH=/var/lib/limitbreak/limitbreak.db
+
+[Install]
+WantedBy=multi-user.target

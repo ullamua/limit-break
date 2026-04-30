@@ -1,0 +1,26 @@
+# Koyeb (free Heroku-style hosting) deployment config.
+# https://www.koyeb.com/docs/build-and-deploy/koyeb-yaml
+services:
+  - name: limit-break
+    type: web
+    instance_type: free
+    regions: [fra]
+    build:
+      type: buildpack
+    run:
+      command: python -m limitbreak --host 0.0.0.0 --port $PORT
+    ports:
+      - port: 8080
+        protocol: http
+    health_checks:
+      - http:
+          path: /health
+        interval: 30
+        timeout: 5
+    env:
+      - key: PYTHON_VERSION
+        value: "3.12"
+      - key: LIMITBREAK_DB_PATH
+        value: /tmp/limitbreak.db
+      - key: LIMITBREAK_API_KEYS
+        value: "" # set in dashboard

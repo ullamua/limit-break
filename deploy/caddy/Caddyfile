@@ -1,0 +1,20 @@
+# Caddy v2 config. Save as /etc/caddy/Caddyfile and `caddy reload`.
+# Caddy auto-provisions Let's Encrypt certs.
+
+gw.example.com {
+    encode gzip
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+        transport http {
+            keepalive 30s
+            keepalive_idle_conns 16
+        }
+    }
+    request_body {
+        max_size 32MB
+    }
+    log {
+        output file /var/log/caddy/limitbreak.log
+        format console
+    }
+}

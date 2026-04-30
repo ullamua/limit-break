@@ -1,0 +1,27 @@
+# One-click Render.com deployment.
+# https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: limit-break
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m limitbreak --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12"
+      - key: LIMITBREAK_API_KEYS
+        sync: false        # set in dashboard
+      - key: LIMITBREAK_ADMIN_KEY
+        generateValue: true
+      - key: LIMITBREAK_ENABLE_FREE_PROXIES
+        value: "true"
+      - key: LIMITBREAK_MAX_RETRIES
+        value: "5"
+      - key: LIMITBREAK_DB_PATH
+        # Render free tier has no persistent disk; using /tmp keeps things working.
+        # Upgrade to a paid plan + add a disk to persist proxy reputation across restarts.
+        value: "/tmp/limitbreak.db"

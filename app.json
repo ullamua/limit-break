@@ -1,0 +1,24 @@
+{
+  "_comment": "Heroku-style one-click deploy manifest. Used by Heroku, Dokku, CapRover, etc.",
+  "name": "limit-break",
+  "description": "Self-hosted scraping & API gateway with browser TLS impersonation, proxy rotation, and challenge fallback.",
+  "repository": "https://github.com/limit-break/limit-break",
+  "keywords": ["scraping", "proxy", "cloudflare", "ja3", "anti-bot"],
+  "buildpacks": [{ "url": "heroku/python" }],
+  "env": {
+    "LIMITBREAK_API_KEYS": {
+      "description": "Comma-separated API keys. Empty = open (NOT recommended).",
+      "value": ""
+    },
+    "LIMITBREAK_ADMIN_KEY": {
+      "description": "Admin key for /v1/admin/*",
+      "generator": "secret"
+    },
+    "LIMITBREAK_ENABLE_FREE_PROXIES": { "value": "true" },
+    "LIMITBREAK_MAX_RETRIES": { "value": "5" },
+    "LIMITBREAK_DB_PATH": { "value": "/tmp/limitbreak.db" }
+  },
+  "formation": {
+    "web": { "quantity": 1, "size": "basic" }
+  }
+}

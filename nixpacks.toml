@@ -1,0 +1,14 @@
+# Nixpacks build config (Railway, Coolify, Sliplane, etc.).
+# https://nixpacks.com/docs/configuration/file
+[phases.setup]
+nixPkgs = ["python312", "gcc", "stdenv.cc.cc.lib"]
+
+[phases.install]
+cmds = ["pip install -r requirements.txt"]
+
+[start]
+cmd = "python -m limitbreak --host 0.0.0.0 --port ${PORT:-8080}"
+
+[variables]
+PYTHON_VERSION = "3.12"
+LIMITBREAK_HOST = "0.0.0.0"
