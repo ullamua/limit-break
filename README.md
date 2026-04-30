@@ -38,7 +38,7 @@ your code ─►    │  rate-limit ─► impersonate ─► proxy pool ─► 
 ## Quickstart (60 seconds)
 
 ```bash
-git clone https://github.com/limit-break/limit-break
+git clone https://github.com/ullamua/limit-break
 cd limit-break
 pip install -r requirements.txt selectolax lxml
 python -m limitbreak                 # listens on :8080
