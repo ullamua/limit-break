@@ -1,4 +1,16 @@
-# limit-break
+<pre style="font-family: monospace; white-space: pre;">
+888 d8b               d8b 888         888                               888      
+888 Y8P               Y8P 888         888                               888      
+888                       888         888                               888      
+888 888 88888b.d88b.  888 888888      88888b.  888d888 .d88b.   8888b.  888  888 
+888 888 888 "888 "88b 888 888         888 "88b 888P"  d8P  Y8b     "88b 888 .88P 
+888 888 888  888  888 888 888  888888 888  888 888    88888888 .d888888 888888K  
+888 888 888  888  888 888 Y88b.       888 d88P 888    Y8b.     888  888 888 "88b 
+888 888 888  888  888 888  "Y888      88888P"  888     "Y8888  "Y888888 888  888 
+                                                                                 
+                                                                                 
+                                                                                 
+</pre>
 
 > **Self-hosted scraping & API gateway with browser TLS impersonation, smart proxy rotation, automatic challenge solving, sticky sessions, and a built-in dashboard. Free, unlimited, drop-in.**
 
