@@ -351,7 +351,7 @@ Push to GitHub, point Koyeb at the repo — `koyeb.yaml` is auto-detected.
 sudo useradd -m -s /usr/sbin/nologin limitbreak
 sudo mkdir -p /opt/limit-break /var/lib/limitbreak
 sudo chown -R limitbreak:limitbreak /opt/limit-break /var/lib/limitbreak
-sudo -u limitbreak git clone https://github.com/limit-break/limit-break /opt/limit-break
+sudo -u limitbreak git clone https://github.com/ullamua/limit-break /opt/limit-break
 cd /opt/limit-break
 sudo -u limitbreak python3 -m venv .venv
 sudo -u limitbreak .venv/bin/pip install -r requirements.txt selectolax lxml
