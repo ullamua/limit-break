@@ -14,7 +14,7 @@ services:
       - key: PYTHON_VERSION
         value: "3.12"
       - key: LIMITBREAK_API_KEYS
-        sync: false        # set in dashboard
+        generateValue: true
       - key: LIMITBREAK_ADMIN_KEY
         generateValue: true
       - key: LIMITBREAK_ENABLE_FREE_PROXIES
@@ -22,6 +22,5 @@ services:
       - key: LIMITBREAK_MAX_RETRIES
         value: "5"
       - key: LIMITBREAK_DB_PATH
-        # Render free tier has no persistent disk; using /tmp keeps things working.
-        # Upgrade to a paid plan + add a disk to persist proxy reputation across restarts.
+        # The free tier has no persistent disk.
         value: "/tmp/limitbreak.db"

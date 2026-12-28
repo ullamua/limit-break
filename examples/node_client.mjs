@@ -1,41 +1,27 @@
-// Minimal Node.js (>= 18) example. No deps — uses the built-in fetch.
-//   node examples/node_client.mjs
+// Start the gateway, then: node examples/node_client.mjs  (Node 18+)
 
 const GATEWAY = process.env.LIMITBREAK_URL || "http://127.0.0.1:8080";
 const API_KEY = process.env.LIMITBREAK_API_KEY || "";
+const auth = API_KEY ? { "X-API-Key": API_KEY } : {};
 
-async function gw(path, payload) {
-  const headers = { "Content-Type": "application/json" };
-  if (API_KEY) headers["X-API-Key"] = API_KEY;
-  const r = await fetch(GATEWAY + path, {
+async function post(path, payload) {
+  const response = await fetch(GATEWAY + path, {
     method: "POST",
-    headers,
+    headers: { "Content-Type": "application/json", ...auth },
     body: JSON.stringify(payload),
   });
-  return await r.json();
+  return response.json();
 }
 
-const fetchUrl = (url, opts = {}) => gw("/v1/fetch", { url, ...opts });
-const extract  = (url, rules, opts = {}) => gw("/v1/extract", { url, rules, ...opts });
+const page = await post("/v1/fetch", { url: "https://example.com", use_proxy: false });
+console.log("status:", page.status);
 
-// Plain GET
-console.log(await fetchUrl("https://httpbin.org/headers", { use_proxy: false }));
+const data = await post("/v1/extract", {
+  url: "https://example.com",
+  use_proxy: false,
+  rules: { title: "css:title", text: "css:p" },
+});
+console.log("extracted:", data.data);
 
-// Cached repeat
-const a = await fetchUrl("https://httpbin.org/uuid", { use_proxy: false, cache_ttl: 60 });
-const b = await fetchUrl("https://httpbin.org/uuid", { use_proxy: false, cache_ttl: 60 });
-console.log("cached?", b.cached, "same?", a.body === b.body);
-
-// Extraction
-const ex = await extract("https://example.com", {
-  title: "css:h1",
-  paragraph: "css:p",
-}, { use_proxy: false });
-console.log("extracted:", ex.data);
-
-// Transparent proxy mode (no JSON wrapping)
-const r = await fetch(
-  `${GATEWAY}/proxy/https://httpbin.org/anything?foo=bar`,
-  { headers: API_KEY ? { "X-API-Key": API_KEY } : {} },
-);
-console.log("transparent status:", r.status);
+const raw = await fetch(`${GATEWAY}/proxy/https://example.com?lb_use_proxy=0`, { headers: auth });
+console.log("pass-through status:", raw.status);

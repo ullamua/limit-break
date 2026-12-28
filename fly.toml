@@ -1,4 +1,4 @@
-# Fly.io deployment config — `fly launch --copy-config` then `fly deploy`.
+# Fly.io deployment config: `fly launch --copy-config` then `fly deploy`.
 # https://fly.io/docs/reference/configuration/
 app = "limit-break"
 primary_region = "iad"

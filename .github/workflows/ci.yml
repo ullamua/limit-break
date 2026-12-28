@@ -5,55 +5,32 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - name: Install
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt selectolax lxml
-      - name: Unit tests
-        run: python tests/test_unit.py
-      - name: Boot server
-        env:
-          LIMITBREAK_DB_PATH: /tmp/limitbreak-ci.db
-          LIMITBREAK_ENABLE_FREE_PROXIES: "false"
-          LIMITBREAK_PORT: "8765"
-        run: |
-          python -m limitbreak --port 8765 > /tmp/lb.log 2>&1 &
-          for i in 1 2 3 4 5 6 7 8 9 10; do
-            curl -fsS http://127.0.0.1:8765/health && break
-            sleep 1
-          done
-      - name: E2E tests
-        env:
-          GW_URL: http://127.0.0.1:8765
-        run: python tests/test_e2e.py
-      - name: Server logs on failure
-        if: failure()
-        run: tail -200 /tmp/lb.log || true
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest -q
 
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build image
-        run: docker build -t limit-break:ci .
-      - name: Smoke-run image
+      - run: docker build -t limit-break:ci .
+      - name: Smoke test
         run: |
           docker run -d --name lb -p 8765:8080 -e LIMITBREAK_ENABLE_FREE_PROXIES=false limit-break:ci
-          for i in 1 2 3 4 5 6 7 8 9 10; do
-            curl -fsS http://127.0.0.1:8765/health && break
-            sleep 1
-          done
+          curl -fsS --retry 15 --retry-delay 1 --retry-all-errors http://127.0.0.1:8765/health
           docker logs lb
-          docker rm -f lb

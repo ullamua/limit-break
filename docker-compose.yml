@@ -5,19 +5,24 @@ services:
     container_name: limitbreak
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      # Set LIMITBREAK_API_KEYS before changing this to "8080:8080".
+      - "127.0.0.1:8080:8080"
     volumes:
       - limitbreak_data:/data
     environment:
       LIMITBREAK_API_KEYS: ${LIMITBREAK_API_KEYS:-}
-      LIMITBREAK_ADMIN_KEY: ${LIMITBREAK_ADMIN_KEY:-changeme-admin}
+      LIMITBREAK_ADMIN_KEY: ${LIMITBREAK_ADMIN_KEY:-}
       LIMITBREAK_USER_PROXIES: ${LIMITBREAK_USER_PROXIES:-}
       LIMITBREAK_ENABLE_FREE_PROXIES: ${LIMITBREAK_ENABLE_FREE_PROXIES:-true}
       LIMITBREAK_MAX_RETRIES: ${LIMITBREAK_MAX_RETRIES:-5}
-      LIMITBREAK_FLARESOLVERR_URL: ${LIMITBREAK_FLARESOLVERR_URL:-http://flaresolverr:8191}
+      LIMITBREAK_FLARESOLVERR_URL: ${LIMITBREAK_FLARESOLVERR_URL:-}
+      LIMITBREAK_CAPTCHA_PROVIDER: ${LIMITBREAK_CAPTCHA_PROVIDER:-}
+      LIMITBREAK_CAPTCHA_API_KEY: ${LIMITBREAK_CAPTCHA_API_KEY:-}
+      LIMITBREAK_CAPTCHA_PROXY: ${LIMITBREAK_CAPTCHA_PROXY:-}
 
-  # Optional: pair with FlareSolverr for Cloudflare interactive challenges.
-  # Comment out if you don't need it (it pulls a ~600MB Chromium image).
+  # Start with: LIMITBREAK_FLARESOLVERR_URL=http://flaresolverr:8191 \
+  #             docker compose --profile solver up -d
+  # No ports are published: FlareSolverr has no authentication.
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:latest
     container_name: limitbreak-flaresolverr
@@ -26,8 +31,6 @@ services:
     environment:
       LOG_LEVEL: info
       TZ: UTC
-    ports:
-      - "8191:8191"
 
 volumes:
   limitbreak_data:

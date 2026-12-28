@@ -1,15 +1,18 @@
-"""HTTP server (FastAPI)."""
+"""HTTP API."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
+import hmac
 import logging
+import re
 from contextlib import asynccontextmanager
-from typing import Any, Optional
-from urllib.parse import urlparse
+from typing import Literal, Optional
+from urllib.parse import unquote
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -17,14 +20,13 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .config import settings
 from .dashboard import DASHBOARD_HTML
-from .db import (
-    cache_sweep, get_db, log_summary, recent_logs,
-)
-from .extractor import extract as html_extract
-from .fetcher import fetch
+from .db import cache_clear, get_db, log_summary, recent_logs, sweep
+from .extractor import extract as extract_html
+from .fetcher import SolverFailed, SolverUnavailable, fetch
+from .guard import BlockedTarget
 from .proxies import pool
-from .solvers import flaresolverr_available, browser_solver_available
-from .solvers.captcha import captcha_provider_configured, solve_captcha
+from .solvers import browser_solver_available, flaresolverr_available
+from .solvers.captcha import CaptchaError, captcha_provider_configured, solve_captcha
 
 logging.basicConfig(
     level=getattr(logging, settings.log_level.upper(), logging.INFO),
@@ -32,17 +34,15 @@ logging.basicConfig(
 )
 log = logging.getLogger("limitbreak")
 
+Solver = Literal["flaresolverr", "browser"]
 
-# ---------------------------------------------------------------------------
-# Lifecycle
-# ---------------------------------------------------------------------------
 
-async def _cache_sweep_loop():
+async def _sweep_loop() -> None:
     while True:
         try:
-            cache_sweep()
-        except Exception:
-            pass
+            sweep()
+        except Exception as error:
+            log.warning("cleanup failed: %s", error)
         await asyncio.sleep(settings.cache_sweep_seconds)
 
 
@@ -50,24 +50,19 @@ async def _cache_sweep_loop():
 async def lifespan(app: FastAPI):
     get_db()
     await pool.start()
-    sweep = asyncio.create_task(_cache_sweep_loop())
-    log.info("limit-break %s ready on %s:%s (db=%s, free_proxies=%s)",
-             __version__, settings.host, settings.port,
-             settings.db_path, settings.enable_free_proxies)
+    cleanup = asyncio.create_task(_sweep_loop())
+    log.info("limit-break %s ready (db=%s, free_proxies=%s)",
+             __version__, settings.db_path, settings.enable_free_proxies)
     try:
         yield
     finally:
-        sweep.cancel()
+        cleanup.cancel()
         await pool.stop()
 
 
 app = FastAPI(
     title="limit-break",
-    description=(
-        "Self-hosted scraping & API gateway with browser TLS impersonation, "
-        "auto-rotating proxy pool, smart retries, per-host throttling, "
-        "Cloudflare challenge fallback, sessions, and HTML extraction."
-    ),
+    description="Self-hosted gateway for fetching and extracting web pages.",
     version=__version__,
     lifespan=lifespan,
 )
@@ -76,50 +71,66 @@ app.add_middleware(
     allow_origins=settings.cors_origin_list,
     allow_methods=["*"],
     allow_headers=["*"],
-    allow_credentials=False,
 )
 
 
-# ---------------------------------------------------------------------------
-# Auth helpers
-# ---------------------------------------------------------------------------
+@app.middleware("http")
+async def limit_body_size(request: Request, call_next):
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > settings.request_max_body_bytes:
+        return JSONResponse({"detail": "request body too large"}, status_code=413)
+    return await call_next(request)
 
-def _check_key(api_key: Optional[str]) -> None:
+
+def _matches(value: str, secret: str) -> bool:
+    return hmac.compare_digest(value.encode(), secret.encode())
+
+
+def _bearer(authorization: Optional[str]) -> Optional[str]:
+    scheme, _, token = (authorization or "").partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else None
+
+
+def require_key(
+    x_api_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+) -> Optional[str]:
     keys = settings.api_key_set
     if not keys:
-        return  # auth disabled
-    if not api_key or api_key not in keys:
-        raise HTTPException(status_code=401, detail="invalid or missing X-API-Key")
+        return None
+    for candidate in (x_api_key, _bearer(authorization)):
+        if candidate and any(_matches(candidate, key) for key in keys):
+            return candidate
+    raise HTTPException(status_code=401, detail="invalid or missing API key")
 
 
-def _check_admin(api_key: Optional[str]) -> None:
-    if not settings.admin_key or api_key != settings.admin_key:
-        raise HTTPException(status_code=403, detail="admin key required")
+def require_admin(x_admin_key: Optional[str] = Header(default=None)) -> None:
+    if not settings.admin_enabled:
+        raise HTTPException(403, "admin routes are off: set LIMITBREAK_ADMIN_KEY")
+    if not x_admin_key or not _matches(x_admin_key, settings.admin_key):
+        raise HTTPException(403, "admin key required")
 
-
-# ---------------------------------------------------------------------------
-# Pydantic models
-# ---------------------------------------------------------------------------
 
 class FetchRequest(BaseModel):
     url: str
-    method: str = "GET"
+    method: str = Field("GET", pattern=r"^[A-Za-z]+$")
     headers: dict[str, str] = Field(default_factory=dict)
     body: Optional[str] = None
     body_b64: bool = False
     impersonate: Optional[str] = None
-    cache_ttl: int = 0
+    cache_ttl: int = Field(0, ge=0)
     use_proxy: bool = True
-    timeout: Optional[float] = None
-    max_retries: Optional[int] = None
+    timeout: Optional[float] = Field(None, gt=0)
+    max_retries: Optional[int] = Field(None, ge=0)
     return_b64: bool = False
     session_id: Optional[str] = None
     enable_solver: bool = True
-    force_solver: Optional[str] = None  # "flaresolverr" | "browser"
+    force_solver: Optional[Solver] = None
 
 
 class FetchResponse(BaseModel):
     status: int
+    url: str
     headers: dict[str, str]
     body: str
     body_b64: bool
@@ -128,20 +139,13 @@ class FetchResponse(BaseModel):
     proxy: Optional[str]
     impersonate: Optional[str]
     solver: Optional[str] = None
+    blocked_by: Optional[str] = None
     ms: float
     error: Optional[str] = None
 
 
-class ExtractRequest(BaseModel):
-    url: str
+class ExtractRequest(FetchRequest):
     rules: dict[str, str]
-    method: str = "GET"
-    headers: dict[str, str] = Field(default_factory=dict)
-    cache_ttl: int = 0
-    use_proxy: bool = True
-    impersonate: Optional[str] = None
-    session_id: Optional[str] = None
-    force_solver: Optional[str] = None
 
 
 class RenderRequest(BaseModel):
@@ -151,15 +155,31 @@ class RenderRequest(BaseModel):
     session_id: Optional[str] = None
 
 
-# ---------------------------------------------------------------------------
-# Public endpoints
-# ---------------------------------------------------------------------------
+class ProxyEntry(BaseModel):
+    proxy: str
+
+
+def _encode_body(body: bytes, force_b64: bool = False) -> tuple[str, bool]:
+    if not force_b64:
+        try:
+            return body.decode("utf-8"), False
+        except UnicodeDecodeError:
+            pass
+    return base64.b64encode(body).decode(), True
+
+
+async def _run(req: FetchRequest, api_key: Optional[str]) -> dict:
+    body: bytes | str | None = req.body
+    if body is not None and req.body_b64:
+        try:
+            body = base64.b64decode(body, validate=True)
+        except binascii.Error as error:
+            raise HTTPException(400, f"body is not valid base64: {error}") from error
+    options = req.model_dump(exclude={"body", "body_b64", "return_b64", "rules"})
+    return await fetch(body=body, api_key=api_key, **options)
+
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-async def root():
-    return HTMLResponse(DASHBOARD_HTML)
-
-
 @app.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
 async def dashboard():
     return HTMLResponse(DASHBOARD_HTML)
@@ -182,144 +202,85 @@ async def health():
     }
 
 
-# ---------------------------------------------------------------------------
-# /v1/fetch — JSON-in JSON-out
-# ---------------------------------------------------------------------------
-
-def _encode_body(body_bytes: bytes, force_b64: bool) -> tuple[str, bool]:
-    if force_b64:
-        return base64.b64encode(body_bytes).decode(), True
-    try:
-        return body_bytes.decode("utf-8"), False
-    except UnicodeDecodeError:
-        return base64.b64encode(body_bytes).decode(), True
-
-
 @app.post("/v1/fetch", response_model=FetchResponse)
-async def v1_fetch(req: FetchRequest, x_api_key: Optional[str] = Header(default=None)):
-    _check_key(x_api_key)
-    body_in: bytes | str | None = None
-    if req.body is not None:
-        body_in = base64.b64decode(req.body) if req.body_b64 else req.body
+async def v1_fetch(req: FetchRequest, api_key: Optional[str] = Depends(require_key)):
+    result = await _run(req, api_key)
+    body, is_b64 = _encode_body(result["body"], req.return_b64)
+    return FetchResponse(**{**result, "body": body, "body_b64": is_b64})
 
-    res = await fetch(
-        url=req.url, method=req.method, headers=req.headers, body=body_in,
-        impersonate=req.impersonate, cache_ttl=req.cache_ttl,
-        use_proxy=req.use_proxy, timeout=req.timeout,
-        max_retries=req.max_retries, api_key=x_api_key,
-        session_id=req.session_id, enable_solver=req.enable_solver,
-        force_solver=req.force_solver,
-    )
-    body_bytes: bytes = res.get("body") or b""
-    body_out, b64 = _encode_body(body_bytes, req.return_b64)
-    return FetchResponse(
-        status=res["status"], headers=res["headers"], body=body_out, body_b64=b64,
-        cached=res["cached"], attempts=res["attempts"], proxy=res.get("proxy"),
-        impersonate=res.get("impersonate"), solver=res.get("solver"),
-        ms=res.get("ms", 0.0), error=res.get("error"),
-    )
-
-
-# ---------------------------------------------------------------------------
-# /v1/extract — fetch + structured extraction
-# ---------------------------------------------------------------------------
 
 @app.post("/v1/extract")
-async def v1_extract(req: ExtractRequest, x_api_key: Optional[str] = Header(default=None)):
-    _check_key(x_api_key)
-    res = await fetch(
-        url=req.url, method=req.method, headers=req.headers,
-        impersonate=req.impersonate, cache_ttl=req.cache_ttl,
-        use_proxy=req.use_proxy, api_key=x_api_key,
-        session_id=req.session_id, force_solver=req.force_solver,
-    )
-    body_bytes: bytes = res.get("body") or b""
-    try:
-        html = body_bytes.decode("utf-8", errors="replace")
-    except Exception:
-        html = ""
-    extracted = html_extract(html, req.rules, base_url=req.url)
-    return {
-        "status": res["status"],
-        "url": req.url,
-        "ms": res.get("ms", 0.0),
-        "attempts": res["attempts"],
-        "proxy": res.get("proxy"),
-        "solver": res.get("solver"),
-        "cached": res["cached"],
-        "error": res.get("error"),
-        "data": extracted,
-    }
+async def v1_extract(req: ExtractRequest, api_key: Optional[str] = Depends(require_key)):
+    result = await _run(req, api_key)
+    page = result["body"].decode("utf-8", errors="replace")
+    data = await asyncio.to_thread(extract_html, page, req.rules, result["url"])
+    keys = ("status", "url", "ms", "attempts", "proxy", "solver", "cached", "blocked_by", "error")
+    return {**{key: result[key] for key in keys}, "data": data}
 
-
-# ---------------------------------------------------------------------------
-# /v1/render — JS-rendered fetch via browser solver
-# ---------------------------------------------------------------------------
 
 @app.post("/v1/render")
-async def v1_render(req: RenderRequest, x_api_key: Optional[str] = Header(default=None)):
-    _check_key(x_api_key)
-    if not browser_solver_available():
-        raise HTTPException(
-            status_code=503,
-            detail="browser solver not enabled — install patchright or playwright "
-                   "and set LIMITBREAK_ENABLE_BROWSER_SOLVER=true",
-        )
-    res = await fetch(
-        url=req.url, headers=req.headers, force_solver="browser",
-        api_key=x_api_key, session_id=req.session_id, use_proxy=False,
+async def v1_render(req: RenderRequest, api_key: Optional[str] = Depends(require_key)):
+    result = await fetch(
+        url=req.url, headers=req.headers, force_solver="browser", api_key=api_key,
+        session_id=req.session_id, use_proxy=False, wait_selector=req.wait_selector,
     )
-    body_bytes: bytes = res.get("body") or b""
-    body_out, b64 = _encode_body(body_bytes, force_b64=False)
-    return {
-        "status": res["status"], "headers": res["headers"], "body": body_out,
-        "body_b64": b64, "ms": res.get("ms", 0.0), "solver": res.get("solver"),
-        "error": res.get("error"),
-    }
+    body, is_b64 = _encode_body(result["body"])
+    keys = ("status", "url", "headers", "ms", "solver", "blocked_by", "error")
+    return {**{key: result[key] for key in keys}, "body": body, "body_b64": is_b64}
 
-
-# ---------------------------------------------------------------------------
-# /v1/solve_captcha — optional paid CAPTCHA solver passthrough
-# ---------------------------------------------------------------------------
 
 class CaptchaRequest(BaseModel):
-    type: str = Field(..., description="recaptcha_v2 | recaptcha_v3 | hcaptcha | turnstile")
-    sitekey: str
-    page_url: str
+    type: Literal[
+        "recaptcha_v2", "recaptcha_v3", "hcaptcha", "turnstile", "image", "aws_waf_grid"
+    ]
+    sitekey: Optional[str] = None
+    page_url: Optional[str] = None
+    image: Optional[str] = None
+    images: Optional[list[str]] = None
+    question: Optional[str] = None
     min_score: Optional[float] = None
     action: Optional[str] = None
+    cdata: Optional[str] = None
+    enterprise: bool = False
+    invisible: bool = False
+    proxy: Optional[str] = None
 
 
-@app.post("/v1/solve_captcha")
-async def v1_solve_captcha(req: CaptchaRequest,
-                           x_api_key: Optional[str] = Header(default=None)):
-    _check_key(x_api_key)
-    if not captcha_provider_configured():
-        raise HTTPException(
-            status_code=503,
-            detail="no captcha provider configured — set "
-                   "LIMITBREAK_CAPTCHA_PROVIDER and LIMITBREAK_CAPTCHA_API_KEY "
-                   "(this costs real money — see README)",
-        )
-    try:
-        token = await solve_captcha(
-            type=req.type, sitekey=req.sitekey, page_url=req.page_url,
-            min_score=req.min_score, action=req.action,
-        )
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=str(e))
-    return {"ok": True, "token": token, "provider": settings.captcha_provider}
+@app.post("/v1/solve_captcha", dependencies=[Depends(require_key)])
+async def v1_solve_captcha(req: CaptchaRequest):
+    params = req.model_dump(exclude={"type"})
+    result = await solve_captcha(req.type, **params)
+    return {"ok": True, "provider": settings.captcha_provider, **result}
 
 
-# ---------------------------------------------------------------------------
-# /proxy/<url> — transparent passthrough
-# ---------------------------------------------------------------------------
-
-_HOP_BY_HOP = {
-    "host", "x-api-key", "content-length", "connection",
-    "accept-encoding", "proxy-connection", "transfer-encoding",
-    "te", "trailer", "upgrade", "keep-alive",
+# Headers that describe this connection to the gateway and must not travel upstream.
+NOT_FORWARDED = {
+    "host", "x-api-key", "x-admin-key", "content-length", "connection",
+    "accept-encoding", "proxy-connection", "proxy-authorization", "transfer-encoding",
+    "te", "trailer", "upgrade", "keep-alive", "x-forwarded-for", "x-forwarded-host",
+    "x-forwarded-proto", "x-real-ip",
 }
+NOT_RETURNED = {"content-encoding", "transfer-encoding", "content-length", "connection"}
+
+
+def _proxy_target(request: Request) -> tuple[str, dict[str, str]]:
+    """Rebuild the upstream URL from the raw request so encoding is preserved."""
+    raw = request.scope.get("raw_path", b"").decode("latin-1") or request.url.path
+    target = raw.split("?", 1)[0].partition("/proxy/")[2]
+    if not target.lower().startswith(("http:", "https:")):
+        target = unquote(target)
+    target = re.sub(r"^(https?):/+", r"\1://", target, flags=re.IGNORECASE)
+
+    options, query = {}, []
+    for part in request.scope.get("query_string", b"").decode("latin-1").split("&"):
+        if part.startswith("lb_"):
+            name, _, value = part.partition("=")
+            options[name] = unquote(value)
+        elif part:
+            query.append(part)
+    if query:
+        target += "?" + "&".join(query)
+    return target, options
 
 
 @app.api_route(
@@ -327,96 +288,109 @@ _HOP_BY_HOP = {
     methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
 )
 async def transparent_proxy(full_path: str, request: Request,
-                            x_api_key: Optional[str] = Header(default=None)):
-    """Drop-in transparent proxy.
-
-    Use the upstream URL as the path: ``GET /proxy/https://api.example.com/v1/x``.
-    Method, query string, headers, and body are forwarded; the upstream response
-    is returned as-is.
-    """
-    _check_key(x_api_key)
-    target = full_path
-    if request.url.query:
-        target += "?" + request.url.query
-    if not target.startswith("http"):
+                            api_key: Optional[str] = Depends(require_key)):
+    """Forward a request: GET /proxy/https://api.example.com/v1/things"""
+    target, options = _proxy_target(request)
+    if not target.lower().startswith(("http://", "https://")):
         raise HTTPException(400, "path must be a full http(s) URL")
 
-    fwd_headers = {
-        k: v for k, v in request.headers.items() if k.lower() not in _HOP_BY_HOP
-    }
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in NOT_FORWARDED}
+    if _bearer(headers.get("authorization")) in settings.api_key_set:
+        del headers["authorization"]
     body = await request.body()
-    res = await fetch(
-        url=target, method=request.method, headers=fwd_headers,
-        body=body if body else None, api_key=x_api_key,
+    if len(body) > settings.request_max_body_bytes:
+        raise HTTPException(413, "request body too large")
+
+    solver = options.get("lb_force_solver") or None
+    if solver not in (None, "flaresolverr", "browser"):
+        raise HTTPException(400, "lb_force_solver must be flaresolverr or browser")
+    ttl = options.get("lb_cache_ttl", "0")
+    result = await fetch(
+        url=target, method=request.method, headers=headers, body=body or None,
+        api_key=api_key, force_solver=solver,
+        use_proxy=options.get("lb_use_proxy", "1").lower() not in {"0", "false", "no"},
+        session_id=options.get("lb_session_id") or None,
+        impersonate=options.get("lb_impersonate") or None,
+        cache_ttl=int(ttl) if ttl.isdigit() else 0,
     )
-    headers_out = {
-        k: v for k, v in (res.get("headers") or {}).items()
-        if k.lower() not in {"content-encoding", "transfer-encoding",
-                              "content-length", "connection"}
-    }
-    return Response(content=res.get("body") or b"",
-                    status_code=res["status"] or 502, headers=headers_out)
+    if not result["status"]:
+        return JSONResponse({"detail": result["error"]}, status_code=502)
+
+    response = Response(content=result["body"], status_code=result["status"])
+    for name, value in result["header_list"]:
+        if name.lower() not in NOT_RETURNED:
+            response.headers.append(name, value)
+    # Stops proxied pages from running scripts with the gateway's origin.
+    response.headers.append("content-security-policy", "sandbox")
+    return response
 
 
-# ---------------------------------------------------------------------------
-# Pool / stats
-# ---------------------------------------------------------------------------
-
-@app.get("/v1/proxies/stats")
-async def proxies_stats(x_api_key: Optional[str] = Header(default=None)):
-    _check_key(x_api_key)
+@app.get("/v1/proxies/stats", dependencies=[Depends(require_key)])
+async def proxies_stats():
     return pool.stats()
 
 
-@app.get("/v1/summary")
-async def summary(window: int = Query(3600, ge=60, le=86400 * 7),
-                  x_api_key: Optional[str] = Header(default=None)):
-    _check_key(x_api_key)
+@app.get("/v1/summary", dependencies=[Depends(require_key)])
+async def summary(window: int = Query(3600, ge=60, le=86400 * 7)):
     return log_summary(window)
 
 
-@app.get("/v1/logs")
-async def logs(limit: int = Query(50, ge=1, le=500),
-               host: Optional[str] = None,
-               x_api_key: Optional[str] = Header(default=None)):
-    _check_key(x_api_key)
+@app.get("/v1/logs", dependencies=[Depends(require_key)])
+async def logs(limit: int = Query(50, ge=1, le=500), host: Optional[str] = None):
     return recent_logs(limit=limit, host=host)
 
 
-# ---------------------------------------------------------------------------
-# Admin
-# ---------------------------------------------------------------------------
-
-@app.post("/v1/admin/proxies/refresh")
-async def admin_refresh(x_admin_key: Optional[str] = Header(default=None)):
-    _check_admin(x_admin_key)
-    n = await pool.refresh_free_proxies()
-    return {"added": n, **pool.stats()}
+@app.post("/v1/admin/proxies/refresh", dependencies=[Depends(require_admin)])
+async def admin_refresh():
+    added = await pool.refresh_free_proxies()
+    return {"added": added, **pool.stats()}
 
 
-@app.post("/v1/admin/proxies/healthcheck")
-async def admin_healthcheck(limit: int = 200,
-                            x_admin_key: Optional[str] = Header(default=None)):
-    _check_admin(x_admin_key)
-    await pool._healthcheck_batch(limit=limit)
+@app.post("/v1/admin/proxies/add", dependencies=[Depends(require_admin)])
+async def admin_add_proxy(entry: ProxyEntry):
+    if not pool.add(entry.proxy):
+        raise HTTPException(400, "expected something like http://user:pass@host:port")
+    return pool.stats()
+
+
+@app.post("/v1/admin/proxies/healthcheck", dependencies=[Depends(require_admin)])
+async def admin_healthcheck(limit: int = Query(200, ge=1, le=2000)):
+    await pool.healthcheck_batch(limit=limit)
     return {"ok": True, **pool.stats()}
 
 
-@app.get("/v1/admin/logs")
-async def admin_logs(limit: int = 50,
-                     x_admin_key: Optional[str] = Header(default=None)):
-    _check_admin(x_admin_key)
+@app.post("/v1/admin/cache/clear", dependencies=[Depends(require_admin)])
+async def admin_clear_cache():
+    return {"cleared": cache_clear()}
+
+
+@app.get("/v1/admin/logs", dependencies=[Depends(require_admin)])
+async def admin_logs(limit: int = Query(50, ge=1, le=500)):
     return recent_logs(limit=limit)
 
 
-# ---------------------------------------------------------------------------
-# Custom error handler — keep responses JSON
-# ---------------------------------------------------------------------------
+@app.exception_handler(BlockedTarget)
+async def blocked_target_handler(request: Request, error: BlockedTarget):
+    return JSONResponse({"detail": str(error)}, status_code=400)
+
+
+@app.exception_handler(SolverUnavailable)
+async def solver_unavailable_handler(request: Request, error: SolverUnavailable):
+    return JSONResponse({"detail": str(error)}, status_code=503)
+
+
+@app.exception_handler(SolverFailed)
+async def solver_failed_handler(request: Request, error: SolverFailed):
+    log.warning("%s", error)
+    return JSONResponse({"detail": str(error)}, status_code=502)
+
+
+@app.exception_handler(CaptchaError)
+async def captcha_error_handler(request: Request, error: CaptchaError):
+    return JSONResponse({"detail": str(error)}, status_code=error.status)
+
 
 @app.exception_handler(Exception)
-async def all_exception_handler(request: Request, exc: Exception):
-    log.exception("unhandled error on %s %s", request.method, request.url)
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "internal error", "error": f"{type(exc).__name__}: {exc}"},
-    )
+async def unhandled_handler(request: Request, error: Exception):
+    log.exception("unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse({"detail": "internal error, see the server log"}, status_code=500)

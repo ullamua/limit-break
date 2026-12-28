@@ -1,5 +1,4 @@
 {
-  "_comment": "Vercel works for the JSON API but is NOT recommended for limit-break. Vercel's Python runtime can't ship the curl_cffi C library reliably, function timeouts cap at 10-60s on the free tier, and there's no persistent SQLite — the proxy pool resets on every cold start. Use Render/Railway/Fly/VPS instead. Kept here so the build doesn't fail if you really insist.",
   "version": 2,
   "builds": [
     { "src": "limitbreak/server.py", "use": "@vercel/python" }

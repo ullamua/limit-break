@@ -1,14 +1,6 @@
-"""Headless-browser solver using Patchright (preferred) or Playwright.
+"""Headless browser rendering with Patchright or Playwright.
 
-Used as a *last-resort* fallback for pages where TLS impersonation alone is
-not enough (Cloudflare interactive pages, sites that require JS-rendered HTML,
-DDoS-Guard, etc.).
-
-Install one of:
-    pip install patchright    # recommended — stealthy Playwright fork
-    pip install playwright    # vanilla — easier to detect
-
-Then either ``patchright install chromium`` or ``playwright install chromium``.
+    pip install patchright && patchright install chromium
 """
 
 from __future__ import annotations
@@ -16,9 +8,11 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import logging
+import time
 from typing import Any
 
 from ..config import settings
+from ..guard import BlockedTarget, check_target
 
 log = logging.getLogger("limitbreak.solvers.browser")
 
@@ -40,10 +34,9 @@ _CHALLENGE_SIGNATURES = (
     "cf-challenge-running",
     "cf_chl_opt",
     "_cf_chl_",
-    "ddg-",                  # DDoS-Guard
-    "datadome",
+    "ddos-guard/js-challenge",
+    "geo.captcha-delivery.com",
     "px-captcha",
-    "perimeterx",
 )
 
 
@@ -55,18 +48,10 @@ def _looks_like_challenge(html: str) -> bool:
 async def browser_solver_fetch(url: str, *, headers: dict | None = None,
                                proxy: str | None = None,
                                wait_selector: str | None = None) -> dict[str, Any]:
-    """Render ``url`` in a stealthy headless browser and return the result.
-
-    For challenge pages (Cloudflare, DataDome, etc.), we don't return on the
-    first DOMContentLoaded — we keep polling the page until either the
-    challenge HTML is gone, the URL changes, or we hit the overall timeout.
-    """
-    import asyncio
-    import time
-
+    """Render ``url`` in a headless browser, waiting for any challenge page to clear."""
     if not browser_solver_available():
         raise RuntimeError(
-            "browser solver not available — install patchright or playwright "
+            "browser solver not available: install patchright or playwright "
             "and set LIMITBREAK_ENABLE_BROWSER_SOLVER=true"
         )
 
@@ -93,7 +78,7 @@ async def browser_solver_fetch(url: str, *, headers: dict | None = None,
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
                 ),
-                ignore_https_errors=True,
+                ignore_https_errors=not settings.verify_tls,
                 viewport={"width": 1280, "height": 800},
                 locale="en-US",
             )
@@ -101,6 +86,18 @@ async def browser_solver_fetch(url: str, *, headers: dict | None = None,
                 await ctx.set_extra_http_headers(
                     {k: v for k, v in headers.items() if k.lower() != "user-agent"}
                 )
+
+            async def guard_request(route):
+                target = route.request.url
+                if target.startswith(("http:", "https:")):
+                    try:
+                        await asyncio.to_thread(check_target, target)
+                    except BlockedTarget:
+                        await route.abort()
+                        return
+                await route.continue_()
+
+            await ctx.route("**/*", guard_request)
             page = await ctx.new_page()
             try:
                 response = await page.goto(
@@ -109,16 +106,14 @@ async def browser_solver_fetch(url: str, *, headers: dict | None = None,
             except Exception as e:
                 raise RuntimeError(f"browser navigation failed: {e}") from e
 
-            # Try to settle the network for any JS-driven challenge to run.
             try:
                 await page.wait_for_load_state("networkidle", timeout=10000)
             except Exception:
                 pass
 
-            # Poll for the challenge to clear. Cloudflare interstitials
-            # auto-redirect or rewrite the body once the JS check passes.
             deadline = time.monotonic() + (overall_timeout - 5)
             content = ""
+            was_challenged = False
             for _ in range(60):
                 try:
                     content = await page.content()
@@ -126,9 +121,9 @@ async def browser_solver_fetch(url: str, *, headers: dict | None = None,
                     content = ""
                 if not _looks_like_challenge(content):
                     break
+                was_challenged = True
                 if time.monotonic() > deadline:
                     break
-                # Try clicking through the Turnstile checkbox if it's visible.
                 try:
                     frame = page.frame_locator(
                         "iframe[src*='challenges.cloudflare'], iframe[src*='turnstile']"
@@ -150,20 +145,19 @@ async def browser_solver_fetch(url: str, *, headers: dict | None = None,
             cookies_list = await ctx.cookies()
             ua = await page.evaluate("() => navigator.userAgent")
 
-            # If the URL changed (CF redirected after solve), grab the response
-            # status from the final navigation rather than the original.
             final_status = response.status if response else 0
             response_headers = dict(response.headers) if response else {}
-            # If we still have a challenge body but a 200 status, surface that
-            # honestly so the caller can decide.
+            # A page still showing a challenge must not be reported as a success.
             still_challenged = _looks_like_challenge(content)
             if still_challenged and final_status == 200:
                 final_status = 403
-            elif not still_challenged and final_status in (403, 503):
+            elif was_challenged and not still_challenged and final_status in (403, 503):
                 final_status = 200
 
+            final_url = page.url
             await ctx.close()
             return {
+                "url": final_url,
                 "status": final_status,
                 "headers": response_headers,
                 "body": content.encode("utf-8"),

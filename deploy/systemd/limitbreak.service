@@ -1,6 +1,6 @@
 [Unit]
-Description=limit-break — self-hosted scraping & API gateway
-Documentation=https://github.com/limit-break/limit-break
+Description=limit-break gateway
+Documentation=https://github.com/ullamua/limit-break
 After=network-online.target
 Wants=network-online.target
 
@@ -15,7 +15,7 @@ Restart=on-failure
 RestartSec=5
 LimitNOFILE=65536
 
-# Security hardening — comment out anything that breaks for you.
+# Hardening
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

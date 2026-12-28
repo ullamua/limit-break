@@ -1,22 +1,15 @@
 [project]
 name = "limit-break"
-version = "1.0.0"
-description = "Self-hosted scraping & API gateway with browser TLS impersonation, proxy rotation, smart retries, sessions, challenge fallback, and HTML extraction. Free & unlimited."
+version = "1.1.0"
+description = "Self-hosted gateway for fetching and extracting web pages."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "limit-break contributors" }]
-keywords = ["scraping", "proxy", "cloudflare", "ja3", "tls-fingerprint",
-             "anti-bot", "scraper", "gateway", "rotating-proxy", "curl_cffi"]
+keywords = ["gateway", "scraping", "proxy", "curl_cffi", "fastapi"]
 classifiers = [
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.10",
-  "Programming Language :: Python :: 3.11",
-  "Programming Language :: Python :: 3.12",
   "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
-  "Topic :: Internet :: Proxy Servers",
-  "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
   "curl_cffi>=0.7.4",
@@ -24,20 +17,21 @@ dependencies = [
   "uvicorn[standard]>=0.30.0",
   "pydantic>=2.7",
   "pydantic-settings>=2.4",
+  "selectolax>=0.3.21",
+  "lxml>=5.2",
 ]
 
 [project.optional-dependencies]
-extract = ["selectolax>=0.3.21", "lxml>=5.2"]
 browser = ["patchright>=1.46"]
-all = ["selectolax>=0.3.21", "lxml>=5.2", "patchright>=1.46"]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.8"]
 
 [project.scripts]
 limitbreak = "limitbreak.__main__:main"
 limit-break = "limitbreak.__main__:main"
 
 [project.urls]
-Homepage = "https://github.com/limit-break/limit-break"
-Issues = "https://github.com/limit-break/limit-break/issues"
+Homepage = "https://github.com/ullamua/limit-break"
+Issues = "https://github.com/ullamua/limit-break/issues"
 
 [build-system]
 requires = ["setuptools>=68", "wheel"]
@@ -45,3 +39,17 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["limitbreak*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["UP007", "UP045", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"limitbreak/dashboard.py" = ["E501"]

@@ -1,14 +1,4 @@
-"""Built-in single-file web dashboard.
-
-Served at ``/`` and ``/dashboard``. Uses no build step — vanilla HTML/CSS/JS,
-talks to the same JSON endpoints the API exposes. Covers:
-
-  - Live proxy pool stats (auto-refresh every 5 s).
-  - Recent request log with status + latency.
-  - Hourly summary (success rate, avg latency, cache hits).
-  - "Try a request" form that hits ``/v1/fetch`` directly so you can verify
-    everything works without leaving the browser.
-"""
+"""The single-file web dashboard served at / and /dashboard."""
 
 from __future__ import annotations
 
@@ -161,24 +151,24 @@ DASHBOARD_HTML = r"""<!doctype html>
     <section class="card col-8">
       <h2>Proxy pool</h2>
       <div class="stat-row" id="poolStats">
-        <div class="stat"><div class="v" id="pTotal">–</div><div class="l">total</div></div>
-        <div class="stat"><div class="v ok" id="pHealthy">–</div><div class="l">healthy</div></div>
-        <div class="stat"><div class="v warn" id="pCooldown">–</div><div class="l">cooldown</div></div>
-        <div class="stat"><div class="v" id="pSchemes">–</div><div class="l">by scheme</div></div>
+        <div class="stat"><div class="v" id="pTotal">-</div><div class="l">total</div></div>
+        <div class="stat"><div class="v ok" id="pHealthy">-</div><div class="l">healthy</div></div>
+        <div class="stat"><div class="v warn" id="pCooldown">-</div><div class="l">cooldown</div></div>
+        <div class="stat"><div class="v" id="pSchemes">-</div><div class="l">by scheme</div></div>
       </div>
       <div style="margin-top:12px;display:flex;gap:8px;align-items:center;">
         <button id="refreshBtn" class="secondary">Refresh free pool now</button>
         <span id="refreshMsg" class="pill pill-muted" style="display:none"></span>
-        <span style="margin-left:auto;color:var(--muted);font-size:11px">version <span id="ver">…</span></span>
+        <span style="margin-left:auto;color:var(--muted);font-size:11px">version <span id="ver">...</span></span>
       </div>
     </section>
 
     <section class="card col-4">
       <h2>Last hour</h2>
       <div class="stat-row">
-        <div class="stat"><div class="v" id="hTotal">–</div><div class="l">requests</div></div>
-        <div class="stat"><div class="v ok" id="hSuccess">–</div><div class="l">success rate</div></div>
-        <div class="stat"><div class="v" id="hMs">–</div><div class="l">avg ms</div></div>
+        <div class="stat"><div class="v" id="hTotal">-</div><div class="l">requests</div></div>
+        <div class="stat"><div class="v ok" id="hSuccess">-</div><div class="l">success rate</div></div>
+        <div class="stat"><div class="v" id="hMs">-</div><div class="l">avg ms</div></div>
       </div>
     </section>
 
@@ -240,35 +230,39 @@ DASHBOARD_HTML = r"""<!doctype html>
             <th>cached</th><th>error</th>
           </tr>
         </thead>
-        <tbody id="logsTbody"><tr><td colspan="10" style="color:var(--muted)">loading…</td></tr></tbody>
+        <tbody id="logsTbody"><tr><td colspan="10" style="color:var(--muted)">loading...</td></tr></tbody>
       </table>
       </div>
     </section>
 
     <div class="footer">
-      <a href="/docs" target="_blank">OpenAPI docs</a> · <a href="/health" target="_blank">/health</a>
-      · <a href="https://github.com/" target="_blank">github</a>
+      <a href="/docs" target="_blank">OpenAPI docs</a> | <a href="/health" target="_blank">/health</a>
+      | <a href="https://github.com/ullamua/limit-break" target="_blank" rel="noopener">github</a>
     </div>
   </main>
 
   <script>
     const $ = (id) => document.getElementById(id);
     function getKey() { return $('apiKey').value.trim(); }
-    function adminKey() { return new URLSearchParams(location.search).get('admin') || ''; }
+    function esc(value) {
+      return String(value ?? '').replace(/[&<>"']/g,
+        (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
     function withKey(opts={}) {
       const h = Object.assign({}, opts.headers || {});
       const k = getKey(); if (k) h['X-API-Key'] = k;
       return Object.assign({}, opts, { headers: h });
     }
     function pillForStatus(s) {
-      if (!s) return '<span class="pill pill-muted">–</span>';
+      s = Number(s);
+      if (!s) return '<span class="pill pill-muted">-</span>';
       if (s >= 200 && s < 300) return `<span class="pill pill-ok">${s}</span>`;
       if (s >= 300 && s < 400) return `<span class="pill pill-muted">${s}</span>`;
       if (s >= 400 && s < 500) return `<span class="pill pill-warn">${s}</span>`;
       return `<span class="pill pill-bad">${s}</span>`;
     }
     function fmtTs(ts) {
-      if (!ts) return '–';
+      if (!ts) return '-';
       const d = new Date(ts * 1000);
       const pad = (n) => String(n).padStart(2,'0');
       return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
@@ -280,22 +274,22 @@ DASHBOARD_HTML = r"""<!doctype html>
         const j = await r.json();
         $('ver').textContent = j.version || '?';
         const p = j.proxies || {};
-        $('pTotal').textContent = p.total ?? '–';
-        $('pHealthy').textContent = p.healthy ?? '–';
-        $('pCooldown').textContent = p.cooldown ?? '–';
+        $('pTotal').textContent = p.total ?? '-';
+        $('pHealthy').textContent = p.healthy ?? '-';
+        $('pCooldown').textContent = p.cooldown ?? '-';
         const schemes = p.by_scheme || {};
         $('pSchemes').textContent = Object.keys(schemes).length
-          ? Object.entries(schemes).map(([k,v])=>`${k}:${v}`).join(' · ')
-          : '–';
+          ? Object.entries(schemes).map(([k,v])=>`${k}:${v}`).join(' | ')
+          : '-';
       } catch(e) { console.warn(e); }
       try {
         const r = await fetch('./v1/summary', withKey());
         if (r.ok) {
           const s = await r.json();
           $('hTotal').textContent = s.total ?? 0;
-          $('hSuccess').textContent = s.success_rate == null ? '–'
+          $('hSuccess').textContent = s.success_rate == null ? '-'
             : Math.round(s.success_rate * 100) + '%';
-          $('hMs').textContent = s.avg_ms ? Math.round(s.avg_ms) : '–';
+          $('hMs').textContent = s.avg_ms ? Math.round(s.avg_ms) : '-';
         }
       } catch(e) { console.warn(e); }
     }
@@ -317,25 +311,25 @@ DASHBOARD_HTML = r"""<!doctype html>
         $('logsTbody').innerHTML = rows.map(r => `
           <tr>
             <td>${fmtTs(r.ts)}</td>
-            <td>${r.method || ''}</td>
+            <td>${esc(r.method)}</td>
             <td>${pillForStatus(r.status)}</td>
-            <td class="url" title="${(r.url||'').replace(/"/g,'&quot;')}">${r.url || ''}</td>
-            <td style="color:var(--muted);font-size:11px">${r.proxy ? r.proxy : '<i>direct</i>'}</td>
-            <td style="font-size:11px">${(r.solver || r.impersonate || '–')}</td>
+            <td class="url" title="${esc(r.url)}">${esc(r.url)}</td>
+            <td style="color:var(--muted);font-size:11px">${r.proxy ? esc(r.proxy) : '<i>direct</i>'}</td>
+            <td style="font-size:11px">${esc(r.solver || r.impersonate || '-')}</td>
             <td>${r.attempts ?? ''}</td>
             <td>${r.ms ? Math.round(r.ms) : ''}</td>
             <td>${r.cached ? '<span class="pill pill-ok">yes</span>' : ''}</td>
-            <td style="color:var(--bad);font-size:11px">${r.error || ''}</td>
+            <td style="color:var(--bad);font-size:11px">${esc(r.error)}</td>
           </tr>`).join('');
       } catch(e) { console.warn(e); }
     }
 
     $('refreshBtn').onclick = async () => {
-      const ak = adminKey() || prompt('Enter LIMITBREAK_ADMIN_KEY (also accepts ?admin=… in URL):') || '';
+      const ak = prompt('Admin key (LIMITBREAK_ADMIN_KEY)') || '';
       if (!ak) return;
       const btn = $('refreshBtn'); btn.disabled = true;
       const msg = $('refreshMsg'); msg.style.display = 'inline-block';
-      msg.textContent = 'refreshing…'; msg.className = 'pill pill-muted';
+      msg.textContent = 'refreshing...'; msg.className = 'pill pill-muted';
       try {
         const r = await fetch('./v1/admin/proxies/refresh', {
           method: 'POST', headers: { 'X-Admin-Key': ak }
@@ -372,7 +366,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         body: body && method !== 'GET' && method !== 'HEAD' ? body : null,
       };
       $('sendBtn').disabled = true;
-      $('reqOut').textContent = 'sending…';
+      $('reqOut').textContent = 'sending...';
       $('reqMeta').style.display = 'none';
       try {
         const r = await fetch('./v1/fetch', withKey({
@@ -385,12 +379,12 @@ DASHBOARD_HTML = r"""<!doctype html>
         meta.style.display = 'inline-block';
         meta.className = j.status >= 200 && j.status < 400 ? 'pill pill-ok'
                        : j.status >= 400 ? 'pill pill-warn' : 'pill pill-bad';
-        meta.textContent = `${j.status||'?'} · ${Math.round(j.ms||0)}ms · `
+        meta.textContent = `${j.status||'?'} | ${Math.round(j.ms||0)}ms | `
           + `attempts=${j.attempts||0}`
-          + (j.proxy ? ` · proxy ok` : ` · direct`)
-          + (j.solver ? ` · solver=${j.solver}` : '')
-          + (j.cached ? ' · cached' : '');
-        let display = j.body;
+          + (j.proxy ? ` | proxy ok` : ` | direct`)
+          + (j.solver ? ` | solver=${j.solver}` : '')
+          + (j.cached ? ' | cached' : '');
+        let display = j.body ?? j.detail ?? JSON.stringify(j);
         try { display = JSON.stringify(JSON.parse(display), null, 2); } catch {}
         $('reqOut').textContent = display && display.length > 12000
           ? display.slice(0, 12000) + '\n...[truncated]' : display;

@@ -1,4 +1,4 @@
-# Koyeb (free Heroku-style hosting) deployment config.
+# Koyeb deployment config.
 # https://www.koyeb.com/docs/build-and-deploy/koyeb-yaml
 services:
   - name: limit-break
@@ -23,4 +23,4 @@ services:
       - key: LIMITBREAK_DB_PATH
         value: /tmp/limitbreak.db
       - key: LIMITBREAK_API_KEYS
-        value: "" # set in dashboard
+        value: ""   # set this in the dashboard
