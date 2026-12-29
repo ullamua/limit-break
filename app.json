@@ -14,7 +14,7 @@
       "description": "Admin key for /v1/admin/*",
       "generator": "secret"
     },
-    "LIMITBREAK_ENABLE_FREE_PROXIES": { "value": "true" },
+    "LIMITBREAK_ENABLE_FREE_PROXIES": { "value": "false" },
     "LIMITBREAK_MAX_RETRIES": { "value": "5" },
     "LIMITBREAK_DB_PATH": { "value": "/tmp/limitbreak.db" }
   },

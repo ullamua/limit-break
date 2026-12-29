@@ -1,24 +1,83 @@
-"""Rules for which URLs the gateway may visit and how secrets are shown."""
+"""Which destinations the gateway may connect to. Unknown means no."""
 
 from __future__ import annotations
 
 import ipaddress
 import socket
-from urllib.parse import urlsplit, urlunsplit
+from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from .config import settings
+
+# Ranges that are not marked private by every Python version but must stay unreachable.
+EXTRA_BLOCKED = [
+    ipaddress.ip_network(value)
+    for value in ("100.64.0.0/10", "192.88.99.0/24", "64:ff9b::/96", "64:ff9b:1::/48",
+                  "2002::/16", "2001::/32")
+]
 
 
 class BlockedTarget(ValueError):
     pass
 
 
+class Unresolvable(BlockedTarget):
+    pass
+
+
+@dataclass(frozen=True)
+class Target:
+    url: str
+    scheme: str
+    host: str
+    port: int
+    addresses: tuple[str, ...]
+
+    @property
+    def pin(self) -> str | None:
+        """A curl RESOLVE entry, so the connection goes to the address that was checked."""
+        if not self.addresses or _as_ip(self.host) is not None:
+            return None
+        listed = ",".join(f"[{ip}]" if ":" in ip else ip for ip in self.addresses)
+        return f"{_ascii_host(self.host)}:{self.port}:{listed}"
+
+
+def _ascii_host(host: str) -> str:
+    try:
+        return host.encode("idna").decode()
+    except UnicodeError:
+        return host
+
+
+def _as_ip(value: str):
+    try:
+        return ipaddress.ip_address(value.split("%")[0])
+    except ValueError:
+        return None
+
+
 def is_public_ip(address: str) -> bool:
-    ip = ipaddress.ip_address(address.split("%")[0])
+    ip = _as_ip(address)
+    if ip is None:
+        return False
     mapped = getattr(ip, "ipv4_mapped", None)
     if mapped:
         ip = mapped
+    if any(ip in network for network in EXTRA_BLOCKED if network.version == ip.version):
+        return False
     return ip.is_global and not ip.is_multicast
+
+
+def resolve(host: str, port: int) -> tuple[str, ...]:
+    """Every address a name has. Raises Unresolvable instead of guessing."""
+    try:
+        found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as error:
+        raise Unresolvable(f"could not resolve {host}") from error
+    addresses = tuple(dict.fromkeys(info[4][0] for info in found))
+    if not addresses:
+        raise Unresolvable(f"could not resolve {host}")
+    return addresses
 
 
 def tidy_url(url: str) -> str:
@@ -26,37 +85,33 @@ def tidy_url(url: str) -> str:
     return url.strip().replace(" ", "%20")
 
 
-def check_target(url: str) -> None:
-    """Raise BlockedTarget unless the URL is safe to request. Blocks on DNS."""
-    if any(ord(char) <= 32 for char in url):
+def parse_target(url: str) -> Target:
+    """Validate the shape of a URL without looking up its name."""
+    if any(ord(char) <= 32 or ord(char) == 127 for char in url):
         raise BlockedTarget("URL contains control characters")
     try:
         parts = urlsplit(url)
-        port = parts.port or 80
+        scheme = parts.scheme.lower()
+        port = parts.port or (443 if scheme == "https" else 80)
     except ValueError as error:
         raise BlockedTarget(f"invalid URL: {error}") from error
-    if parts.scheme.lower() not in {"http", "https"}:
+    if scheme not in {"http", "https"}:
         raise BlockedTarget("only http and https URLs are allowed")
-    # Parsers disagree on backslashes before the path, so never allow them there.
-    if not parts.hostname or "\\" in parts.netloc:
+    # Parsers disagree on backslashes and repeated @ before the path, so never allow them.
+    if not parts.hostname or "\\" in parts.netloc or parts.netloc.count("@") > 1:
         raise BlockedTarget("URL has no valid host")
-    if settings.allow_private_targets:
-        return
+    return Target(url, scheme, parts.hostname, port, ())
 
-    try:
-        found = socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)
-    except (OSError, UnicodeError):
-        return  # unresolvable names fail on their own when requested
-    if not all(is_public_ip(info[4][0]) for info in found):
+
+def check_target(url: str) -> Target:
+    """Return where to connect, or raise BlockedTarget. Blocks on DNS."""
+    target = parse_target(url)
+    if settings.allow_private_targets:
+        return target
+    addresses = resolve(target.host, target.port)
+    if not all(is_public_ip(address) for address in addresses):
         raise BlockedTarget(
-            f"{parts.hostname} is a private or local address "
+            f"{target.host} is a private or local address "
             "(set LIMITBREAK_ALLOW_PRIVATE_TARGETS=true to allow it)"
         )
-
-
-def redact_proxy(url: str | None) -> str | None:
-    if not url or "@" not in url:
-        return url
-    parts = urlsplit(url)
-    host = parts.netloc.rsplit("@", 1)[1]
-    return urlunsplit((parts.scheme, f"***@{host}", parts.path, "", ""))
+    return Target(url, target.scheme, target.host, target.port, addresses)

@@ -1,2 +1,3 @@
-# Optional headless browser fallback. Run `patchright install chromium` afterwards.
+# Optional headless browser. Run `patchright install chromium` afterwards.
+# For PostgreSQL, Redis, PDFs or transcription see the extras in pyproject.toml.
 patchright>=1.46

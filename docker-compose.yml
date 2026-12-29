@@ -1,36 +1,68 @@
 services:
   limitbreak:
     build: .
-    image: limitbreak:latest
+    image: limitbreak:2
     container_name: limitbreak
     restart: unless-stopped
     ports:
-      # Set LIMITBREAK_API_KEYS before changing this to "8080:8080".
+      # Only this machine can reach the port. Before changing it to "8080:8080",
+      # set LIMITBREAK_API_KEYS and LIMITBREAK_ALLOW_OPEN=false in .env.
       - "127.0.0.1:8080:8080"
     volumes:
       - limitbreak_data:/data
+    env_file:
+      - path: .env
+        required: false
     environment:
-      LIMITBREAK_API_KEYS: ${LIMITBREAK_API_KEYS:-}
-      LIMITBREAK_ADMIN_KEY: ${LIMITBREAK_ADMIN_KEY:-}
-      LIMITBREAK_USER_PROXIES: ${LIMITBREAK_USER_PROXIES:-}
-      LIMITBREAK_ENABLE_FREE_PROXIES: ${LIMITBREAK_ENABLE_FREE_PROXIES:-true}
-      LIMITBREAK_MAX_RETRIES: ${LIMITBREAK_MAX_RETRIES:-5}
-      LIMITBREAK_FLARESOLVERR_URL: ${LIMITBREAK_FLARESOLVERR_URL:-}
-      LIMITBREAK_CAPTCHA_PROVIDER: ${LIMITBREAK_CAPTCHA_PROVIDER:-}
-      LIMITBREAK_CAPTCHA_API_KEY: ${LIMITBREAK_CAPTCHA_API_KEY:-}
-      LIMITBREAK_CAPTCHA_PROXY: ${LIMITBREAK_CAPTCHA_PROXY:-}
+      LIMITBREAK_ALLOW_OPEN: ${LIMITBREAK_ALLOW_OPEN:-true}
+      LIMITBREAK_HOST: 0.0.0.0
+      LIMITBREAK_DB_PATH: /data/limitbreak.db
 
-  # Start with: LIMITBREAK_FLARESOLVERR_URL=http://flaresolverr:8191 \
-  #             docker compose --profile solver up -d
+  # Optional: docker compose --profile browser up -d
+  # then set LIMITBREAK_BROWSER_WORKER_URL=http://browser:8090 and a
+  # LIMITBREAK_BROWSER_WORKER_TOKEN in .env.
+  browser:
+    build:
+      context: .
+      dockerfile: Dockerfile.browser
+    image: limitbreak-browser:2
+    restart: unless-stopped
+    profiles: ["browser"]
+    command: ["python", "-m", "limitbreak", "browser-worker", "--host", "0.0.0.0", "--port", "8090"]
+    environment:
+      LIMITBREAK_BROWSER_WORKER_TOKEN: ${LIMITBREAK_BROWSER_WORKER_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/health"]
+
+  # Optional: docker compose --profile solver up -d
+  # then set LIMITBREAK_FLARESOLVERR_URL=http://flaresolverr:8191 in .env.
   # No ports are published: FlareSolverr has no authentication.
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:latest
-    container_name: limitbreak-flaresolverr
     restart: unless-stopped
     profiles: ["solver"]
     environment:
       LOG_LEVEL: info
       TZ: UTC
 
+  # Optional: docker compose --profile scale up -d
+  # for several gateway processes sharing one state. See docs/deployment.md.
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    profiles: ["scale"]
+    environment:
+      POSTGRES_DB: limitbreak
+      POSTGRES_USER: limitbreak
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-this}
+    volumes:
+      - limitbreak_pg:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    profiles: ["scale"]
+
 volumes:
   limitbreak_data:
+  limitbreak_pg:

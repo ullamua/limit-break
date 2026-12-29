@@ -1,0 +1,11 @@
+{
+  "name": "limit-break-client",
+  "version": "2.0.0",
+  "description": "Client for a limit-break gateway.",
+  "type": "module",
+  "main": "limitbreak.js",
+  "types": "limitbreak.d.ts",
+  "files": ["limitbreak.js", "limitbreak.d.ts"],
+  "license": "MIT",
+  "engines": { "node": ">=18" }
+}

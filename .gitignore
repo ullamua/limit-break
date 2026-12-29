@@ -11,6 +11,7 @@ dist/
 
 # Local env / data
 .env
+*.db.key
 .venv/
 venv/
 .envrc
