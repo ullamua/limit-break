@@ -15,8 +15,8 @@ jobs:
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -24,13 +24,70 @@ jobs:
       - run: ruff check .
       - run: pytest -q
 
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt -r requirements-extras.txt
+      - run: patchright install --with-deps chromium
+      - run: sudo apt-get install -y xvfb
+      - run: xvfb-run -a pytest -q tests/test_browser.py
+        env:
+          REQUIRE_BROWSER: "1"
+          TEST_BROWSER_EXECUTABLE: ""
+
+  storage:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      LIMITBREAK_DATABASE_URL: postgresql://postgres:ci@127.0.0.1:5432/postgres
+      LIMITBREAK_REDIS_URL: redis://127.0.0.1:6379/0
+      LIMITBREAK_SECRET_KEY: ci-only
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt "psycopg[binary]" redis
+      - run: pytest -q --ignore=tests/test_browser.py
+
+  sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q tests/test_sdks.py
+
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker build -t limit-break:ci .
       - name: Smoke test
         run: |
-          docker run -d --name lb -p 8765:8080 -e LIMITBREAK_ENABLE_FREE_PROXIES=false limit-break:ci
+          docker run -d --name lb -p 8765:8080 -e LIMITBREAK_API_KEYS=ci-key limit-break:ci
           curl -fsS --retry 15 --retry-delay 1 --retry-all-errors http://127.0.0.1:8765/health
+          curl -fsS -H "X-API-Key: ci-key" http://127.0.0.1:8765/v1/summary
+          docker top lb
           docker logs lb

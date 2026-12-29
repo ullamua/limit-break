@@ -1,0 +1,17 @@
+# Second line of defence: stops the limitbreak user from opening connections to private
+# networks, even if the gateway has a bug. Load with: sudo nft -f egress.nft
+#
+# A browser running on this machine, PostgreSQL, Redis or FlareSolverr on 127.0.0.1 need
+# loopback. Uncomment the loopback line if you use any of them.
+table inet limitbreak {
+    chain output {
+        type filter hook output priority 0; policy accept;
+        meta skuid != "limitbreak" accept
+        ct state established,related accept
+        meta l4proto { tcp, udp } th dport 53 accept
+        # oifname "lo" accept
+        ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
+                   172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } reject
+        ip6 daddr { ::1, fc00::/7, fe80::/10, ff00::/8 } reject
+    }
+}

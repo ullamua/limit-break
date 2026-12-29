@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>limit-break</title>
+<style>
+:root{--bg:#0b0d12;--panel:#12151d;--line:#242a38;--text:#e6e9f0;--muted:#8b94a8;--accent:#ff5b5b;--good:#6cf2c1;--warn:#ffb84d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 24px;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:19px}h1 span{color:var(--accent)}
+h2{margin:0 0 10px;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+nav button{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:8px 12px;cursor:pointer;font:inherit}
+nav button[aria-selected=true]{color:var(--text);border-color:var(--accent)}
+main{max-width:1180px;margin:0 auto;padding:20px 24px}
+section{display:none}section.on{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:16px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:16px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.stat b{display:block;font-size:22px}.stat small{color:var(--muted)}
+.scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;white-space:nowrap}
+th{color:var(--muted)}td.wide{max-width:360px;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,monospace}
+input,select,textarea{background:#181d28;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit}
+textarea{width:100%;min-height:80px;font-family:ui-monospace,monospace}
+.btn{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer;font:inherit}
+.btn.quiet{background:none;border:1px solid var(--line);color:var(--text);padding:3px 9px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;align-items:center}.row .grow{flex:1;min-width:220px}
+pre{background:#07090d;border:1px solid var(--line);border-radius:6px;padding:10px;max-height:380px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:12px}
+.ok{color:var(--good)}.warn{color:var(--warn)}.bad{color:var(--accent)}.muted{color:var(--muted)}
+#notice{color:var(--warn);min-height:20px}
+a{color:var(--good)}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>limit</span>-break <small class="muted" id="version"></small></h1>
+  <nav id="tabs">
+    <button data-tab="overview" aria-selected="true">Overview</button>
+    <button data-tab="requests">Requests</button>
+    <button data-tab="domains">Domains</button>
+    <button data-tab="proxies">Proxies</button>
+    <button data-tab="jobs">Jobs &amp; settings</button>
+  </nav>
+  <div class="row" style="margin:0">
+    <input id="apiKey" type="password" placeholder="API key" autocomplete="off">
+    <input id="adminKey" type="password" placeholder="Admin key" autocomplete="off">
+  </div>
+</header>
+<main>
+  <div id="notice" role="status"></div>
+
+  <section id="overview" class="on">
+    <div class="stats" id="stats"></div>
+    <div class="card"><h2>Outcomes, last hour</h2><div id="outcomes"></div></div>
+    <div class="card"><h2>Workers and fallbacks</h2><div id="health"></div></div>
+  </section>
+
+  <section id="requests">
+    <div class="card">
+      <h2>Send a request</h2>
+      <div class="row">
+        <select id="action"><option value="fetch">fetch</option><option value="inspect">inspect</option><option value="render">render</option></select>
+        <input id="url" class="grow" value="https://example.com" aria-label="URL">
+        <select id="route" aria-label="route"><option value="auto">auto</option><option value="direct">direct</option><option value="strict">strict</option><option value="failover">failover</option></select>
+        <button class="btn" id="send">Send</button>
+      </div>
+      <pre id="output">Nothing sent yet.</pre>
+    </div>
+    <div class="card scroll"><h2>Recent requests</h2><table id="logs"></table></div>
+    <div class="card"><h2>Trace</h2><pre id="trace">Pick a request above.</pre></div>
+  </section>
+
+  <section id="domains">
+    <div class="card scroll"><h2>Hosts</h2><table id="hosts"></table></div>
+    <div class="card"><h2>Host detail</h2><pre id="hostDetail">Pick a host above.</pre>
+      <div class="row">
+        <input id="budgetHost" class="grow" placeholder="host">
+        <input id="budgetRps" type="number" min="0.1" step="0.1" placeholder="requests per second">
+        <input id="budgetBurst" type="number" min="1" placeholder="burst">
+        <button class="btn" id="saveBudget">Set budget</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="proxies">
+    <div class="card">
+      <h2>Add or test</h2>
+      <div class="row">
+        <input id="proxyUrl" class="grow" type="password" placeholder="http://user:pass@host:port" autocomplete="off">
+        <select id="proxyTier"><option value="user">my own</option><option value="managed">provider</option></select>
+        <button class="btn" id="addProxy">Add</button>
+        <button class="btn quiet" id="testProxy">Test</button>
+        <button class="btn quiet" id="checkProxies">Check all</button>
+      </div>
+      <pre id="proxyOut" hidden></pre>
+    </div>
+    <div class="card scroll"><h2>Pool</h2><table id="pool"></table></div>
+  </section>
+
+  <section id="jobs">
+    <div class="card">
+      <h2>New job</h2>
+      <textarea id="jobUrls" placeholder="One URL per line"></textarea>
+      <div class="row">
+        <select id="jobAction"><option value="fetch">fetch</option><option value="inspect">inspect</option></select>
+        <button class="btn" id="startJob">Start</button>
+      </div>
+    </div>
+    <div class="card scroll"><h2>Jobs</h2><table id="jobList"></table><pre id="jobDetail" hidden></pre></div>
+    <div class="card scroll"><h2>Waiting for you</h2><table id="handoffs"></table></div>
+    <div class="card scroll"><h2>Sessions</h2><table id="sessions"></table></div>
+    <div class="card scroll"><h2>Saved extraction profiles</h2><table id="profiles"></table></div>
+    <div class="card"><h2>Links</h2><a href="/docs">API reference</a> · <a href="/health">Health</a> · <a href="https://github.com/ullamua/limit-break" rel="noopener">Source</a></div>
+  </section>
+</main>
+<script src="/dashboard.js"></script>
+</body>
+</html>

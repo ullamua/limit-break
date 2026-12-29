@@ -1,0 +1,43 @@
+name: release
+
+# Pushing a tag like v2.0.0 builds the packages, lists their contents (SBOM),
+# signs a provenance statement and attaches everything to a GitHub release.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt build cyclonedx-bom pip-audit
+      - run: ruff check . && pytest -q
+      - name: Check the tag matches the version
+        run: |
+          python -c "import limitbreak, os; assert 'v' + limitbreak.__version__ == os.environ['GITHUB_REF_NAME']"
+      - name: Check dependencies for known vulnerabilities
+        # CVE-2026-137940 is in Pillow's ImageMath, which limit-break does not use.
+        run: pip-audit -r requirements.lock --disable-pip --require-hashes --ignore-vuln CVE-2026-137940
+      - run: python -m build
+      - run: cyclonedx-py requirements requirements.lock -o dist/sbom.cdx.json
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          link="](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/"
+          awk '/^## /{n++} n==1' CHANGELOG.md | sed "s#](docs/#$link#g" > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" \
+            --notes-file notes.md --verify-tag

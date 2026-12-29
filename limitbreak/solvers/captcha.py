@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 from ..config import settings
+from ..plugins import registry
 
 log = logging.getLogger("limitbreak.captcha")
 
@@ -53,6 +54,8 @@ def captcha_provider_configured() -> bool:
 
 
 def supported_types(provider: str) -> tuple[str, ...]:
+    if provider in registry.captcha:
+        return registry.captcha[provider][0]
     if provider == "2captcha":
         return TOKEN_TYPES
     return tuple(TASK_APIS[provider][1]) if provider in TASK_APIS else ()
@@ -213,6 +216,8 @@ async def solve_captcha(kind: str, **params: Any) -> dict[str, Any]:
         raise CaptchaError(f"unknown captcha provider: {provider}", 503)
     if kind not in supported:
         raise CaptchaError(f"{provider} supports: {', '.join(supported)}", 400)
+    if provider in registry.captcha:
+        return await registry.captcha[provider][1](kind, params)
     if provider != "kaptra" and (params.get("enterprise") or params.get("invisible")):
         raise CaptchaError("enterprise and invisible are only supported with kaptra", 400)
 

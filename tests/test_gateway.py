@@ -45,8 +45,8 @@ def test_defaults_open_up_only_with_api_keys():
 
 def test_dead_proxies_are_skipped(client, upstream, monkeypatch):
     dead = ["http://127.0.0.1:1", "http://127.0.0.1:2"]
-    monkeypatch.setattr(pool, "pick", lambda exclude=None: next(
-        (proxy for proxy in dead if proxy not in (exclude or set())), None))
+    monkeypatch.setattr(pool, "pick", lambda host, exclude=(), **_: next(
+        (proxy for proxy in dead if proxy not in exclude), None))
     reply = client.post("/v1/fetch", json={"url": f"{upstream}/ok"}).json()
     assert reply["status"] == 200
     assert reply["proxy"] is None

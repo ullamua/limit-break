@@ -1,0 +1,11 @@
+.git
+.github
+.env
+*.db
+*.db.key
+__pycache__
+.venv
+venv
+tests
+docs
+sdk

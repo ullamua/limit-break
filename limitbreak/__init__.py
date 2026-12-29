@@ -1,4 +1,3 @@
-"""limit-break: a small self-hosted gateway for fetching and extracting web pages."""
+"""limit-break: a self-hosted gateway for fetching, rendering and extracting web content."""
 
-__version__ = "1.1.0"
-__all__ = ["__version__"]
+__version__ = "2.0.0"
